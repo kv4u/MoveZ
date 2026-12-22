@@ -10,7 +10,7 @@ export function registerSyncHandlers(): void {
   }) => {
     // Token is passed via MOVEZ_TOKEN, never as an argument (visible in process lists)
     const args = ['sync:push', `--server=${opts.server}`]
-    if (opts.tool) args.push(`--tool=${opts.tool}`)
+    args.push(`--tool=${opts.tool || 'all'}`)
     if (opts.project) args.push(`--project=${opts.project}`)
 
     return new Promise<{ success: boolean; output: string }>((resolve) => {
@@ -36,8 +36,10 @@ export function registerSyncHandlers(): void {
     project?: string
     fromPath?: string
     toPath?: string
+    fromTool?: string
   }) => {
     const args = ['sync:pull', `--server=${opts.server}`, `--tool=${opts.tool}`]
+    if (opts.fromTool) args.push(`--from-tool=${opts.fromTool}`)
     if (opts.project) args.push(`--project=${opts.project}`)
     if (opts.fromPath) args.push(`--from-path=${opts.fromPath}`)
     if (opts.toPath) args.push(`--to-path=${opts.toPath}`)

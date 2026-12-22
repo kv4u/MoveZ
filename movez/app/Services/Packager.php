@@ -6,6 +6,7 @@ namespace App\Services;
 use App\DTOs\ProjectConfigDTO;
 use App\DTOs\SessionDTO;
 use App\Support\BundleSchema;
+use App\Support\Json;
 use Illuminate\Support\Collection;
 use InvalidArgumentException;
 use RuntimeException;
@@ -35,28 +36,37 @@ final class Packager
 
         BundleSchema::validate($bundleData);
 
-        $bundleJson = (string) json_encode($bundleData, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
+        $bundleJson = Json::encode($bundleData, pretty: true);
         if ($encryptor !== null) {
             $bundleJson = $encryptor->encrypt($bundleJson);
         }
 
         $manifest = BundleSchema::makeManifest($sourceTool, $this->machineSha(), $sessions->count(), $encryptor !== null);
 
-        $zip = new ZipArchive();
-        if ($zip->open($outputPath, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
+        if (!is_dir(dirname($outputPath))) {
+            throw new RuntimeException('Folder does not exist: ' . dirname($outputPath));
+        }
+
+        // Build next to the target and rename, so a failure can't destroy an existing bundle
+        $tmpPath = $outputPath . '.' . bin2hex(random_bytes(4)) . '.tmp';
+        $zip     = new ZipArchive();
+        if ($zip->open($tmpPath, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
             throw new RuntimeException("Cannot create archive: {$outputPath}");
         }
 
         $zip->addFromString('bundle.json',   $bundleJson);
-        $zip->addFromString('manifest.json', (string) json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
+        $zip->addFromString('manifest.json', Json::encode($manifest, pretty: true));
 
         if ($config !== null) {
             // Config files (CLAUDE.md etc.) are as private as the sessions — encrypt them too
-            $configJson = (string) json_encode($config->toArray(), JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
+            $configJson = Json::encode($config->toArray(), pretty: true);
             $zip->addFromString('config.json', $encryptor !== null ? $encryptor->encrypt($configJson) : $configJson);
         }
 
-        $zip->close();
+        if (!$zip->close() || !rename($tmpPath, $outputPath)) {
+            @unlink($tmpPath);
+            throw new RuntimeException("Could not write archive: {$outputPath}");
+        }
     }
 
     /**

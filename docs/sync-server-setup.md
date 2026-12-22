@@ -71,7 +71,7 @@ php artisan movez:user me@example.com --name="Me"   # prompts for a password (mi
 php artisan movez:token me@example.com
 ```
 
-There is no public registration. Every dashboard user is created this way, and each user only sees their own projects, sessions and sync data.
+There is no public registration. Every dashboard user is created this way, and each user only sees their own sync data. The server holds ciphertext, so the dashboard shows counts, sizes and activity, not conversations.
 
 `movez:token` prints the token **once**. Only its SHA-256 hash is stored. Running it again replaces the old token.
 

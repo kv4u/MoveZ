@@ -280,10 +280,16 @@ class ClaudeCodeParser extends JsonlParser implements ParserInterface
         // Claude Code writes one content block per line, so a tool call, tool result
         // or thinking block marks the whole line. (Text that merely mentions these
         // is JSON-escaped as \"type\" and can't match.)
-        foreach (['"isMeta":true', '"type":"tool_result"', '"type":"tool_use"', '"type":"thinking"'] as $marker) {
+        foreach (['"isMeta":true', '"type":"tool_result"'] as $marker) {
             if (str_contains($line, $marker)) {
                 return false;
             }
+        }
+
+        if (str_contains($line, '"type":"tool_use"') || str_contains($line, '"type":"thinking"')) {
+            // Other writers may put text next to a tool call; only then is a real look needed
+            return str_contains($line, '"type":"text"')
+                && trim(ContentFlattener::flatten(json_decode($line, true)['message']['content'] ?? '')) !== '';
         }
 
         // Text blocks, or a plain string message ("content":"...")

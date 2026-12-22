@@ -1,5 +1,5 @@
 import { ipcMain } from 'electron'
-import { runCli } from '../cli'
+import { cliError, runCli } from '../cli'
 
 export function registerSessionHandlers(): void {
   // List sessions for a specific tool (or all tools)
@@ -9,7 +9,7 @@ export function registerSessionHandlers(): void {
 
     const result = await runCli(args)
     if (result.code !== 0) {
-      throw new Error(result.stderr || 'CLI error')
+      throw new Error(cliError(result, 'CLI error'))
     }
 
     try {
@@ -25,7 +25,7 @@ export function registerSessionHandlers(): void {
   ipcMain.handle('sessions:get', async (_event, tool: string, id: string) => {
     const result = await runCli(['show', `--tool=${tool}`, `--id=${id}`, '--json'])
     if (result.code !== 0) {
-      throw new Error(result.stderr || result.stdout || 'Session not found')
+      throw new Error(cliError(result, 'Session not found'))
     }
 
     return JSON.parse(result.stdout)
@@ -45,7 +45,7 @@ export function registerSessionHandlers(): void {
     if (opts.project) args.push(`--project=${opts.project}`)
 
     const result = await runCli(args)
-    if (result.code !== 0) throw new Error(result.stderr || 'Export failed')
+    if (result.code !== 0) throw new Error(cliError(result, 'Export failed'))
     return { success: true, output: result.stdout }
   })
 
@@ -65,7 +65,7 @@ export function registerSessionHandlers(): void {
     if (opts.project) args.push(`--project=${opts.project}`)
 
     const result = await runCli(args)
-    if (result.code !== 0) throw new Error(result.stderr || 'Import failed')
+    if (result.code !== 0) throw new Error(cliError(result, 'Import failed'))
     return { success: true, output: result.stdout }
   })
 }

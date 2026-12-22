@@ -39,7 +39,8 @@ final class EncodedPathResolver
     /** Encode a single path segment the way the tools do (anything but letters/digits → "-"). */
     public static function encodeSegment(string $name): string
     {
-        return (string) preg_replace('/[^A-Za-z0-9]/', '-', $name);
+        // Per character, not per byte: "é" is one dash. Falls back for names that aren't valid UTF-8.
+        return (string) (preg_replace('/[^A-Za-z0-9]/u', '-', $name) ?? preg_replace('/[^A-Za-z0-9]/', '-', $name));
     }
 
     private static function walk(string $encoded): ?string

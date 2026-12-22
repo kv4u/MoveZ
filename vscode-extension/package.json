@@ -96,16 +96,19 @@
       "properties": {
         "movez.cliPath": {
           "type": "string",
+          "scope": "machine",
           "default": "movez",
           "description": "Path to the movez CLI executable, or to movez.phar (run through movez.phpPath)"
         },
         "movez.phpPath": {
           "type": "string",
+          "scope": "machine",
           "default": "php",
           "description": "PHP executable used when movez.cliPath points to a .phar file"
         },
         "movez.serverUrl": {
           "type": "string",
+          "scope": "machine",
           "default": "",
           "description": "Base URL of your self-hosted MoveZ sync server"
         },

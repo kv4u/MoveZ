@@ -90,6 +90,8 @@ movez import --input=work.cbz --tool=claude-code \
 
 `--project` limits a command to one project's sessions; leave it out to include all of them. When importing without `--project`, each session goes back to the project folder it came from (after any `--from-path`/`--to-path` remap) if that folder exists on this machine; any others go under the current directory, and MoveZ tells you how many.
 
+Importing never replaces a conversation that has moved on: if the target tool already has the session with as many turns or more, it's left alone. Add `--overwrite` to replace it anyway.
+
 ## Screenshots
 
 <table>
@@ -147,11 +149,13 @@ movez import --input=work.cbz --tool=claude-code \
    ```
 4. **Push and pull:**
    ```bash
-   movez sync:push --tool=claude-code                  # machine A
+   movez sync:push --tool=all                          # machine A
    movez sync:pull --tool=claude-code                  # machine B
    ```
 
-The sync server also serves a web dashboard (sign-in required, no public registration) where each user sees their own projects and sessions.
+Pushes add up: each one is merged with what the server already holds, across tools and machines, on your side and before encryption. A pull brings in the sessions that came from the tool you name; add `--from-tool=all` to bring in the others too.
+
+The sync server also serves a web dashboard (sign-in required, no public registration) where each user sees how many sessions are stored, how much space they take and recent sync activity. It can't show the sessions themselves: they're encrypted before they reach it.
 
 ## Reference
 
@@ -163,10 +167,10 @@ The sync server also serves a web dashboard (sign-in required, no public registr
 | `list-sessions` | List detected sessions | `--tool`, `--project`, `--json` |
 | `show` | Print one session with all turns | `--tool`, `--id`, `--json` |
 | `export` | Write sessions to a `.cbz` bundle (or `.json`) | `--tool` (one or comma-separated), `--id` (repeatable), `--output`, `--project`, `--encrypt`, `--with-config` |
-| `import` | Load a bundle into a tool | `--input`, `--tool`, `--project`, `--from-path`, `--to-path`, `--with-config` |
-| `transfer` | Export + import in one step | `--from`, `--to`, `--project`, `--from-path`, `--to-path` |
+| `import` | Load a bundle into a tool | `--input`, `--tool`, `--project`, `--from-path`, `--to-path`, `--overwrite`, `--with-config` |
+| `transfer` | Export + import in one step | `--from`, `--to`, `--project`, `--from-path`, `--to-path`, `--overwrite` |
 | `package` / `unpack` | Convert between `.json` session lists and `.cbz` | `--input`, `--output`, `--encrypt` |
-| `sync:push` / `sync:pull` | Encrypted sync through your server | `--server`, `--tool`, `--project` |
+| `sync:push` / `sync:pull` | Encrypted sync through your server | `--server`, `--tool`, `--project`; push: `--replace`; pull: `--from-tool`, `--overwrite` |
 | `key:export` / `key:import` | Move the encryption key between machines | `--output` / `--file`, `--force` |
 | `key:fingerprint` | Non-secret fingerprint to compare machines | |
 | `doctor` | Check requirements and detected tools | |

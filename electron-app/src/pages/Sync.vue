@@ -14,6 +14,7 @@ const mode      = ref<'push' | 'pull'>('push')
 const tool      = ref('')
 const fromPath  = ref('')
 const toPath    = ref('')
+const otherTools = ref(false)
 const logs      = ref<string[]>([])
 const running   = ref(false)
 const lastResult = ref<TransferResult | null>(null)
@@ -46,6 +47,7 @@ async function run() {
       }
       lastResult.value = await window.bridge.syncPull({
         token, server: serverUrl, tool: tool.value,
+        fromTool: otherTools.value ? 'all' : undefined,
         fromPath: fromPath.value || undefined,
         toPath:   toPath.value   || undefined
       })
@@ -113,6 +115,13 @@ async function run() {
       </div>
 
       <template v-if="mode === 'pull'">
+        <label class="flex items-start gap-2.5 text-sm text-slate-300 cursor-pointer select-none">
+          <input v-model="otherTools" type="checkbox" class="mt-0.5 w-4 h-4 rounded-sm accent-[#eeeaa2]" />
+          <span>
+            Include sessions from other tools
+            <span class="block text-xs text-slate-400">Otherwise only the ones that came from the target tool are imported.</span>
+          </span>
+        </label>
         <div>
           <label class="block text-xs text-slate-400 mb-1">Old path (optional)</label>
           <input

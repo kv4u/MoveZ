@@ -6,6 +6,7 @@ namespace App\Services;
 use App\DTOs\FileDiffDTO;
 use App\DTOs\SessionDTO;
 use App\DTOs\TurnDTO;
+use App\Support\PlatformPaths;
 use Illuminate\Support\Collection;
 
 final class PathMapper
@@ -19,49 +20,68 @@ final class PathMapper
      */
     public function remap(string $from, string $to, Collection $sessions): Collection
     {
-        return $sessions->map(fn(SessionDTO $session) => new SessionDTO(
-            id:               $session->id,
-            title:            $session->title,
-            sourceTool:       $session->sourceTool,
-            sourceMachineSha: $session->sourceMachineSha,
-            createdAt:        $session->createdAt,
-            lastActiveAt:     $session->lastActiveAt,
-            project:          $session->project,
-            projectPath:      $session->projectPath !== '' ? $this->replacePath($from, $to, $session->projectPath) : '',
-            turnCount:        $session->turnCount,
-            turns:            $session->turns->map(
-                fn(TurnDTO $turn) => new TurnDTO(
-                    role:            $turn->role,
-                    content:         $turn->content,
-                    timestamp:       $turn->timestamp,
-                    filesReferenced: array_map(
-                        fn(string $p) => $this->replacePath($from, $to, $p),
-                        $turn->filesReferenced,
-                    ),
-                    fileDiffs: $turn->fileDiffs->map(
-                        fn(FileDiffDTO $d) => new FileDiffDTO(
-                            file: $this->replacePath($from, $to, $d->file),
-                            diff: $d->diff,
-                        )
-                    ),
-                    reasoningTrace: $turn->reasoningTrace,
-                    toolCalls:      $turn->toolCalls,
-                )
-            ),
-        ));
+        return $sessions->map(function (SessionDTO $session) use ($from, $to): SessionDTO {
+            $projectPath = $session->projectPath !== '' ? $this->mapPath($from, $to, $session->projectPath) : '';
+
+            return new SessionDTO(
+                id:               $session->id,
+                title:            $session->title,
+                sourceTool:       $session->sourceTool,
+                sourceMachineSha: $session->sourceMachineSha,
+                createdAt:        $session->createdAt,
+                lastActiveAt:     $session->lastActiveAt,
+                project:          $projectPath !== $session->projectPath ? basename($projectPath) : $session->project,
+                projectPath:      $projectPath,
+                turnCount:        $session->turnCount,
+                turns:            $session->turns->map(
+                    fn(TurnDTO $turn) => new TurnDTO(
+                        role:            $turn->role,
+                        content:         $turn->content,
+                        timestamp:       $turn->timestamp,
+                        filesReferenced: array_map(
+                            fn(string $p) => $this->mapPath($from, $to, $p),
+                            $turn->filesReferenced,
+                        ),
+                        fileDiffs: $turn->fileDiffs->map(
+                            fn(FileDiffDTO $d) => new FileDiffDTO(
+                                file: $this->mapPath($from, $to, $d->file),
+                                diff: $d->diff,
+                            )
+                        ),
+                        reasoningTrace: $turn->reasoningTrace,
+                        toolCalls:      $turn->toolCalls,
+                    )
+                ),
+            );
+        });
     }
 
-    private function replacePath(string $from, string $to, string $path): string
+    /**
+     * Map one path. Only whole folders match ("D:/Projects" is not a prefix of
+     * "D:/Projects-old"), Windows paths match in any case, and a leading "~" in
+     * either base is the home folder: quoted arguments reach us unexpanded.
+     */
+    public function mapPath(string $from, string $to, string $path): string
     {
-        // Normalise separators before comparing
         $normPath = str_replace('\\', '/', $path);
-        $normFrom = str_replace('\\', '/', $from);
-        $normTo   = str_replace('\\', '/', $to);
+        $normFrom = $this->normaliseBase($from);
+        $normTo   = $this->normaliseBase($to);
 
-        if (str_starts_with($normPath, $normFrom)) {
-            return $normTo . substr($normPath, strlen($normFrom));
+        [$haystack, $needle] = preg_match('#^[A-Za-z]:#', $normFrom) === 1
+            ? [strtolower($normPath), strtolower($normFrom)]
+            : [$normPath, $normFrom];
+
+        if ($haystack !== $needle && !str_starts_with($haystack, $needle . '/')) {
+            return $path;
         }
 
-        return $path;
+        $mapped = $normTo . substr($normPath, strlen($normFrom));
+
+        return $mapped !== '' ? $mapped : '/';
+    }
+
+    private function normaliseBase(string $path): string
+    {
+        return rtrim(str_replace('\\', '/', PlatformPaths::expandHome(trim($path))), '/');
     }
 }

@@ -7,6 +7,7 @@ use App\Services\PathMapper;
 use App\Services\ToolDetector;
 use App\Support\ProjectFilter;
 use App\Commands\Concerns\ReportsProjectFallback;
+use App\Support\OverwriteGuard;
 use App\Support\ProjectTargets;
 use LaravelZero\Framework\Commands\Command;
 
@@ -19,7 +20,8 @@ class TransferCommand extends Command
                             {--to= : Target tool}
                             {--project= : Project path (filters source sessions and is the target project)}
                             {--from-path= : Source project path for remapping}
-                            {--to-path= : Target project path for remapping}';
+                            {--to-path= : Target project path for remapping}
+                            {--overwrite : Replace sessions already in the target tool, even newer ones}';
 
     protected $description = 'Transfer sessions from one AI tool to another in one step';
 
@@ -55,6 +57,13 @@ class TransferCommand extends Command
 
             if ($fromPath && $toPath) {
                 $sessions = $mapper->remap($fromPath, $toPath, $sessions);
+                // --project names the source here; the target is wherever the remap takes it
+                $project  = $project !== null ? $mapper->mapPath($fromPath, $toPath, $project) : null;
+            }
+
+            $kept = 0;
+            if (!$this->option('overwrite')) {
+                [$sessions, $kept] = OverwriteGuard::filter($detector->getParser($toTool), $writer, $sessions);
             }
 
             $result = ProjectTargets::write($writer, $sessions, $project);
@@ -64,6 +73,7 @@ class TransferCommand extends Command
         }
 
         $this->info("Transferred {$sessions->count()} session(s) from {$fromTool} to {$toTool}");
+        $this->reportKept($kept);
         $this->reportFallback($result);
         return self::SUCCESS;
     }

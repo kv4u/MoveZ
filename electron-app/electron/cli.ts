@@ -1,6 +1,7 @@
 import { spawn } from 'child_process'
 import { join } from 'path'
 import { homedir } from 'os'
+import { StringDecoder } from 'string_decoder'
 import { accessSync, chmodSync, constants, existsSync } from 'fs'
 import { app } from 'electron'
 import Store from 'electron-store'
@@ -112,6 +113,27 @@ export function runCli(args: string[], env?: CliEnv): Promise<CliResult> {
   })
 }
 
+/** Why a command failed. The CLI prints its errors to stdout; stderr is for PHP itself. */
+export function cliError(result: CliResult, fallback: string): string {
+  return result.stderr || result.stdout || fallback
+}
+
+/** Splits output into lines. Chunks can end mid-line, or in the middle of a UTF-8 character. */
+function lineReader(onLine: (line: string) => void): { push: (d: Buffer) => void; end: () => void } {
+  const decoder = new StringDecoder('utf8')
+  let rest = ''
+  const emit = (line: string) => { if (line.trim()) onLine(line.replace(/\r$/, '')) }
+
+  return {
+    push: (d) => {
+      const lines = (rest + decoder.write(d)).split('\n')
+      rest = lines.pop() ?? ''
+      lines.forEach(emit)
+    },
+    end: () => emit(rest + decoder.end())
+  }
+}
+
 export function streamCli(
   args: string[],
   onData: (line: string) => void,
@@ -121,14 +143,17 @@ export function streamCli(
   const { cmd, cmdArgs } = buildSpawnArgs(getCliPath(), args)
   const proc = spawn(cmd, cmdArgs, spawnOptions(env))
 
-  proc.stdout.on('data', (d: Buffer) => {
-    d.toString('utf8').split('\n').filter(Boolean).forEach(onData)
-  })
+  const readers = [lineReader(onData), lineReader(onData)]
 
-  proc.stderr.on('data', (d: Buffer) => {
-    d.toString('utf8').split('\n').filter(Boolean).forEach(onData)
-  })
+  proc.stdout.on('data', readers[0].push)
+  proc.stderr.on('data', readers[1].push)
 
-  proc.on('close', onDone)
-  proc.on('error', () => onDone(1))
+  proc.on('close', (code) => {
+    readers.forEach((r) => r.end())
+    onDone(code ?? 1)
+  })
+  proc.on('error', (err) => {
+    onData(`Could not start the MoveZ CLI: ${err.message}`)
+    onDone(1)
+  })
 }

@@ -9,7 +9,7 @@
 
     <main class="max-w-7xl mx-auto px-6 py-8">
       <div v-if="projects.data.length === 0" class="text-center py-16 text-gray-500">
-        <p>No projects yet. Use the CLI to export sessions.</p>
+        <p>No projects. Synced sessions are encrypted on your machine, so this server can't list them; browse them in the desktop app.</p>
       </div>
 
       <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">

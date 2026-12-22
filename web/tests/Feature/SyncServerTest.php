@@ -91,3 +91,16 @@ it('movez:token issues a working token', function (): void {
 
     expect($user->fresh()->api_token)->toHaveLength(64);
 });
+
+it('sync push is refused when the stored blob changed since the client read it', function (): void {
+    syncUser('two-machines');
+    $push = fn(string $blob, string $base) => $this->withToken('two-machines')
+        ->postJson('/api/sync/push', ['sessions' => $blob, 'count' => 1, 'base_hash' => hash('sha256', $base)]);
+
+    $push('from-a', '')->assertStatus(200);
+    // Machine B read the empty state before A pushed
+    $push('from-b', '')->assertStatus(409);
+    $this->withToken('two-machines')->getJson('/api/sync/pull')->assertJson(['sessions' => 'from-a']);
+
+    $push('merged', 'from-a')->assertStatus(200);
+});

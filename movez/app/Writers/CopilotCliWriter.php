@@ -24,6 +24,11 @@ class CopilotCliWriter extends AbstractWriter implements WriterInterface
         return 'copilot-cli';
     }
 
+    public function targetId(string $id): string
+    {
+        return $this->sessionUuid($id);
+    }
+
     /** @param Collection<int, SessionDTO> $sessions */
     public function write(Collection $sessions, string $projectPath): void
     {

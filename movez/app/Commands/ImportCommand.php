@@ -10,6 +10,7 @@ use App\Services\ProjectConfigFiles;
 use App\Services\PathMapper;
 use App\Services\ToolDetector;
 use App\Commands\Concerns\ReportsProjectFallback;
+use App\Support\OverwriteGuard;
 use App\Support\ProjectTargets;
 use LaravelZero\Framework\Commands\Command;
 
@@ -24,6 +25,7 @@ class ImportCommand extends Command
                             {--encrypted : Input .json file is AES-256-GCM encrypted (.cbz bundles are detected automatically)}
                             {--from-path= : Source project path (for path remapping)}
                             {--to-path= : Target project path (for path remapping)}
+                            {--overwrite : Replace sessions already in the target tool, even newer ones}
                             {--with-config : Restore bundled CLAUDE.md, AGENTS.md, .cursorrules and .mcp.json into --project}
                             {--overwrite-config : With --with-config, replace config files that already exist}';
 
@@ -71,6 +73,11 @@ class ImportCommand extends Command
         }
 
         try {
+            $kept = 0;
+            if (!$this->option('overwrite')) {
+                [$sessions, $kept] = OverwriteGuard::filter($detector->getParser($toolName), $writer, $sessions);
+            }
+
             $result = ProjectTargets::write($writer, $sessions, $project);
         } catch (\Throwable $e) {
             $this->error('Import failed: ' . $e->getMessage());
@@ -78,6 +85,7 @@ class ImportCommand extends Command
         }
 
         $this->info("Imported {$sessions->count()} session(s) to {$toolName}");
+        $this->reportKept($kept);
         $this->reportFallback($result);
 
         if ($this->option('with-config')) {

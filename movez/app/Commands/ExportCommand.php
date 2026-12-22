@@ -7,6 +7,7 @@ use App\Services\Encryptor;
 use App\Services\Packager;
 use App\Services\ProjectConfigFiles;
 use App\Services\ToolDetector;
+use App\Support\Json;
 use App\Support\ProjectFilter;
 use LaravelZero\Framework\Commands\Command;
 
@@ -69,17 +70,16 @@ class ExportCommand extends Command
 
         try {
             if (strtolower(pathinfo($outputPath, PATHINFO_EXTENSION)) === 'json') {
-                $json = (string) json_encode(
-                    $sessions->map(fn($s) => $s->toArray())->values()->all(),
-                    JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE
-                );
+                $json = Json::encode($sessions->map(fn($s) => $s->toArray())->values()->all(), pretty: true);
 
                 if ($encrypt) {
                     $json       = $encryptor->encrypt($json);
                     $outputPath = (string) preg_replace('/\.json$/i', '.enc.json', $outputPath);
                 }
 
-                file_put_contents($outputPath, $json);
+                if (file_put_contents($outputPath, $json) === false) {
+                    throw new \RuntimeException("Could not write {$outputPath}");
+                }
             } else {
                 $config = $this->option('with-config')
                     ? $configFiles->collect((string) ($project ?? getcwd()))
