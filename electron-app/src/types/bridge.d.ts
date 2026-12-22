@@ -101,6 +101,8 @@ export interface SyncOpts {
 
 export interface SyncPullOpts extends SyncOpts {
   tool: string
+  /** Whose sessions to import: a tool, or "all" (default: the target tool's own) */
+  fromTool?: string
   fromPath?: string
   toPath?: string
 }

@@ -71,7 +71,7 @@ php artisan movez:user me@example.com --name="Me"   # prompts for a password (mi
 php artisan movez:token me@example.com
 ```
 
-There is no public registration. Every dashboard user is created this way, and each user only sees their own projects, sessions and sync data.
+There is no public registration. Every dashboard user is created this way, and each user only sees their own sync data. The server holds ciphertext, so the dashboard shows counts, sizes and activity, not conversations.
 
 `movez:token` prints the token **once**. Only its SHA-256 hash is stored. Running it again replaces the old token.
 
@@ -151,7 +151,7 @@ Response:
 { "status": "ok", "count": 12 }
 ```
 
-Each push replaces the user's previous payload.
+The CLI reads the stored payload, merges its sessions into it locally and pushes the result with `"base_hash"`, the SHA-256 of the payload it read (of an empty string when there was none). If another machine pushed in between, the server answers `409` and the CLI merges again. A push without `base_hash` replaces the payload.
 
 ### Pull
 

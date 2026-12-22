@@ -13,4 +13,11 @@ trait ReportsProjectFallback
                 . getcwd() . '. Use --project, or --from-path/--to-path to point them at the right folder.');
         }
     }
+
+    private function reportKept(int $kept): void
+    {
+        if ($kept > 0) {
+            $this->line("{$kept} session(s) already there are as new or newer and were left alone. Use --overwrite to replace them.");
+        }
+    }
 }

@@ -5,6 +5,7 @@ namespace App\Writers;
 
 use App\Contracts\WriterInterface;
 use App\DTOs\SessionDTO;
+use App\Support\EncodedPathResolver;
 use App\Support\PlatformPaths;
 use App\Support\SafePath;
 use Illuminate\Support\Collection;
@@ -27,16 +28,7 @@ class ClaudeCodeWriter extends AbstractWriter implements WriterInterface
         foreach ($sessions as $session) {
             $sessionId = SafePath::id($session->id);
 
-            // If the session belongs to a different project, resolve its own directory.
-            // e.g. projectPath = c:\work\personal\flutter\movez, session->project = RatWatch
-            // → write to c--work-personal-flutter-ratwatch/ so it appears in that project.
-            $sessionProjectPath = $projectPath;
-            if ($session->project && strcasecmp(basename($projectPath), $session->project) !== 0) {
-                $sessionProjectPath = dirname($projectPath) . DIRECTORY_SEPARATOR . SafePath::segment($session->project);
-                $sessionProjectPath = $this->normalisePath($sessionProjectPath);
-            }
-
-            $sessionDir = $storagePath . DIRECTORY_SEPARATOR . $this->encodeProjectPath($sessionProjectPath);
+            $sessionDir = $storagePath . DIRECTORY_SEPARATOR . EncodedPathResolver::encodeSegment($projectPath);
             if (!is_dir($sessionDir)) {
                 mkdir($sessionDir, 0755, true);
             }
@@ -86,7 +78,7 @@ class ClaudeCodeWriter extends AbstractWriter implements WriterInterface
                         'permissionMode' => 'default',
                         'userType'       => 'external',
                         'entrypoint'     => 'movez-import:' . $session->sourceTool,
-                        'cwd'            => $sessionProjectPath,
+                        'cwd'            => $projectPath,
                         'sessionId'      => $session->id,
                         'version'        => $this->getClaudeCodeVersion(),
                         'gitBranch'      => null,
@@ -112,7 +104,7 @@ class ClaudeCodeWriter extends AbstractWriter implements WriterInterface
                         'timestamp'   => $turn->timestamp->toIso8601ZuluString(),
                         'userType'    => 'external',
                         'entrypoint'  => 'movez-import:' . $session->sourceTool,
-                        'cwd'         => $sessionProjectPath,
+                        'cwd'         => $projectPath,
                         'sessionId'   => $session->id,
                         'version'     => $this->getClaudeCodeVersion(),
                     ], JSON_UNESCAPED_UNICODE);
@@ -125,7 +117,7 @@ class ClaudeCodeWriter extends AbstractWriter implements WriterInterface
             file_put_contents($filePath, implode("\n", $lines) . "\n");
 
             // Register with Claude desktop app so it appears in the app's history
-            $this->createDesktopRegistryEntry($session, $sessionProjectPath);
+            $this->createDesktopRegistryEntry($session, $projectPath);
         }
     }
 
@@ -143,18 +135,6 @@ class ClaudeCodeWriter extends AbstractWriter implements WriterInterface
 
         $path = str_replace('/', '\\', $path);
         return preg_replace_callback('/^([a-z])(:\\\\)/', fn($m) => strtoupper($m[1]) . $m[2], $path) ?? $path;
-    }
-
-    /**
-     * Encode a project path the way Claude desktop app does:
-     *   C:\Work\Personal\Flutter\MoveZ → C--Work-Personal-Flutter-MoveZ
-     */
-    private function encodeProjectPath(string $path): string
-    {
-        $path = str_replace(['/', '\\'], DIRECTORY_SEPARATOR, $path);
-        $path = preg_replace('/^([A-Za-z]):[\\\\\/]/', strtoupper('$1') . '--', $path) ?? $path;
-        $path = str_replace([DIRECTORY_SEPARATOR, '/', ' '], '-', $path);
-        return $path;
     }
 
     /**
@@ -185,7 +165,8 @@ class ClaudeCodeWriter extends AbstractWriter implements WriterInterface
             'model'                  => (string) config('movez.tools.claude-code.default_model', 'claude-opus-4-6'),
             'isArchived'             => false,
             'title'                  => $session->title ?: 'Imported session',
-            'permissionMode'         => 'acceptEdits',
+            // Imported history must not decide that edits are accepted without asking
+            'permissionMode'         => 'default',
             'remoteMcpServersConfig' => [],
         ];
 

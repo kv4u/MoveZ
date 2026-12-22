@@ -3,25 +3,27 @@ declare(strict_types=1);
 
 use App\Models\AiSession;
 use App\Models\Project;
+use App\Models\SyncBlob;
 use App\Models\SyncEvent;
 use App\Models\User;
 use Inertia\Testing\AssertableInertia as Assert;
 
 it('dashboard shows the user\'s own counts and last sync', function (): void {
-    $user    = User::factory()->create();
-    $project = Project::factory()->create(['user_id' => $user->id]);
-    AiSession::factory(3)->create(['project_id' => $project->id]);
+    $user = User::factory()->create();
+    SyncBlob::create(['user_id' => $user->id, 'payload' => 'ciphertext', 'session_count' => 3]);
     SyncEvent::factory()->create(['user_id' => $user->id]);
 
     // Someone else's data must not be counted
-    AiSession::factory(5)->create();
+    SyncBlob::create(['user_id' => User::factory()->create()->id, 'payload' => 'other', 'session_count' => 5]);
+    SyncEvent::factory(2)->create();
 
     $this->actingAs($user)->withoutVite()->get('/')
         ->assertStatus(200)
         ->assertInertia(fn (Assert $page) => $page
             ->component('Dashboard')
             ->where('stats.total_sessions', 3)
-            ->where('stats.total_projects', 1)
+            ->where('stats.stored_bytes', 10)
+            ->has('activity', 1)
             ->whereNot('stats.last_sync', null)
             ->where('auth.user.email', $user->email)
         );

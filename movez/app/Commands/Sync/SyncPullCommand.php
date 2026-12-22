@@ -9,6 +9,7 @@ use App\Services\PathMapper;
 use App\Services\SyncClient;
 use App\Services\ToolDetector;
 use App\Commands\Concerns\ReportsProjectFallback;
+use App\Support\OverwriteGuard;
 use App\Support\ProjectTargets;
 use LaravelZero\Framework\Commands\Command;
 
@@ -25,7 +26,9 @@ class SyncPullCommand extends Command
                             {--tool= : Target tool to write sessions into (omit to print JSON)}
                             {--project= : Target project path}
                             {--from-path= : Source project path (for path remapping)}
-                            {--to-path= : Target project path (for path remapping)}';
+                            {--to-path= : Target project path (for path remapping)}
+                            {--from-tool= : Import sessions that came from this tool, or "all" (default: the same as --tool)}
+                            {--overwrite : Replace sessions already in the target tool, even newer ones}';
 
     protected $description = 'Pull and decrypt sessions from the MoveZ sync server';
 
@@ -59,13 +62,32 @@ class SyncPullCommand extends Command
                 return self::SUCCESS;
             }
 
-            $result = ProjectTargets::write($detector->getWriter($toolName), $sessions, $project);
+            // The server holds every tool's sessions; bringing another tool's in should be a choice
+            $fromTool = (string) ($this->option('from-tool') ?: $toolName);
+            $others   = collect();
+            if ($fromTool !== 'all') {
+                [$sessions, $others] = $sessions->partition(fn($s) => $s->sourceTool === $fromTool);
+                $sessions = $sessions->values();
+            }
+
+            $writer = $detector->getWriter($toolName);
+            $kept   = 0;
+            if (!$this->option('overwrite')) {
+                [$sessions, $kept] = OverwriteGuard::filter($detector->getParser($toolName), $writer, $sessions);
+            }
+
+            $result = ProjectTargets::write($writer, $sessions, $project);
         } catch (\Throwable $e) {
             $this->error('Pull failed: ' . $e->getMessage());
             return self::FAILURE;
         }
 
         $this->info("Pulled and imported {$sessions->count()} session(s) into {$toolName}");
+        $this->reportKept($kept);
+        if ($others->isNotEmpty()) {
+            $this->line("The server also has {$others->count()} session(s) from " . $others->pluck('sourceTool')->unique()->sort()->implode(', ')
+                . '. Add --from-tool=all (or name one) to import those too.');
+        }
         $this->reportFallback($result);
         return self::SUCCESS;
     }

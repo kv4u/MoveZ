@@ -6,6 +6,7 @@ namespace App\Writers;
 use App\Contracts\WriterInterface;
 use App\DTOs\SessionDTO;
 use App\DTOs\TurnDTO;
+use App\Support\Json;
 use App\Support\PlatformPaths;
 use App\Support\SafePath;
 use Illuminate\Support\Collection;
@@ -23,21 +24,10 @@ class CursorWriter extends AbstractWriter implements WriterInterface
     {
         $storagePath = $this->getStoragePath();
 
-        // Group sessions by resolved project path for workspace registration
-        $sessionsByProject = [];
-
         foreach ($sessions as $session) {
             $sessionId = SafePath::id($session->id);
 
-            // Route to the correct project directory.
-            // If the session has a project name that differs from the projectPath basename,
-            // resolve it as a sibling directory (same parent).
-            $sessionProjectPath = $projectPath;
-            if ($session->project && strcasecmp(basename($projectPath), $session->project) !== 0) {
-                $sessionProjectPath = dirname($projectPath) . DIRECTORY_SEPARATOR . SafePath::segment($session->project);
-            }
-
-            $encoded    = $this->encodeProjectPath($sessionProjectPath);
+            $encoded    = $this->encodeProjectPath($projectPath);
             $sessionDir = $storagePath . DIRECTORY_SEPARATOR . $encoded
                 . DIRECTORY_SEPARATOR . 'agent-transcripts'
                 . DIRECTORY_SEPARATOR . $sessionId;
@@ -80,13 +70,10 @@ class CursorWriter extends AbstractWriter implements WriterInterface
 
             // ── Layer 2: cursorDiskKV in global state.vscdb ───────────────────
             $this->writeToGlobalDb($session);
-
-            // Collect for Layer 3
-            $sessionsByProject[$sessionProjectPath][] = $session;
         }
 
         // ── Layer 3: workspace DB registration ────────────────────────────
-        $this->writeToWorkspaceDbs($sessionsByProject);
+        $this->writeToWorkspaceDbs([$projectPath => $sessions->all()]);
     }
 
     /**
@@ -100,12 +87,7 @@ class CursorWriter extends AbstractWriter implements WriterInterface
             return; // Global DB not found — skip silently (JSONL still written)
         }
 
-        $db = new PDO('sqlite:' . $dbPath);
-        $db->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-
-        // Remove stale entries for this session (idempotent re-import)
-        $db->prepare("DELETE FROM cursorDiskKV WHERE key = ?")->execute(["composerData:{$session->id}"]);
-        $db->prepare("DELETE FROM cursorDiskKV WHERE key LIKE ?")->execute(["bubbleId:{$session->id}:%"]);
+        $db = $this->openDb($dbPath);
 
         $createdAt   = $session->createdAt->getTimestampMs();
         $lastUpdated = $session->lastActiveAt->getTimestampMs();
@@ -128,11 +110,40 @@ class CursorWriter extends AbstractWriter implements WriterInterface
 
         $composerData = $this->makeComposerData($session->id, $session->title, $headers, $createdAt, $lastUpdated);
 
-        $stmt = $db->prepare("INSERT INTO cursorDiskKV (key, value) VALUES (?, ?)");
-        $stmt->execute(["composerData:{$session->id}", json_encode($composerData, JSON_UNESCAPED_UNICODE)]);
+        // All or nothing: a crash or a lock must not leave half a conversation
+        $this->inTransaction($db, function () use ($db, $session, $composerData, $bubbles): void {
+            // Remove this session's earlier import. A key range, not LIKE: "_" in an id is a LIKE wildcard
+            $db->prepare('DELETE FROM cursorDiskKV WHERE key = ?')->execute(["composerData:{$session->id}"]);
+            $db->prepare('DELETE FROM cursorDiskKV WHERE key >= ? AND key < ?')
+                ->execute(["bubbleId:{$session->id}:", "bubbleId:{$session->id};"]);
 
-        foreach ($bubbles as $bubbleId => $bubble) {
-            $stmt->execute(["bubbleId:{$session->id}:{$bubbleId}", json_encode($bubble, JSON_UNESCAPED_UNICODE)]);
+            $stmt = $db->prepare('INSERT INTO cursorDiskKV (key, value) VALUES (?, ?)');
+            $stmt->execute(["composerData:{$session->id}", Json::encode($composerData)]);
+
+            foreach ($bubbles as $bubbleId => $bubble) {
+                $stmt->execute(["bubbleId:{$session->id}:{$bubbleId}", Json::encode($bubble)]);
+            }
+        });
+    }
+
+    private function openDb(string $path): PDO
+    {
+        $db = new PDO('sqlite:' . $path);
+        $db->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+        $db->setAttribute(PDO::ATTR_TIMEOUT, 10);   // seconds to wait while Cursor holds the lock
+
+        return $db;
+    }
+
+    private function inTransaction(PDO $db, \Closure $work): void
+    {
+        $db->exec('BEGIN IMMEDIATE');
+        try {
+            $work();
+            $db->exec('COMMIT');
+        } catch (\Throwable $e) {
+            $db->exec('ROLLBACK');
+            throw $e;
         }
     }
 
@@ -329,121 +340,127 @@ class CursorWriter extends AbstractWriter implements WriterInterface
             return;
         }
 
-        // Build URI => hash map by scanning workspaceStorage directories
-        $wsMap = []; // URI or basename key => ['hash' => ..., 'uri' => ...]
-        foreach (glob($wsBase . DIRECTORY_SEPARATOR . '*' . DIRECTORY_SEPARATOR . 'workspace.json') as $wjson) {
-            $data   = json_decode(file_get_contents($wjson), true);
-            $folder = $data['folder'] ?? '';
-            $hash   = basename(dirname($wjson));
+        // Known workspaces: folder path => storage hashes, and folder name => storage hashes
+        $byPath = [];
+        $byName = [];
+        foreach (glob($wsBase . DIRECTORY_SEPARATOR . '*' . DIRECTORY_SEPARATOR . 'workspace.json') ?: [] as $wjson) {
+            $data = json_decode((string) file_get_contents($wjson), true);
+            $path = $this->uriToPath(is_array($data) && is_string($data['folder'] ?? null) ? $data['folder'] : '');
+            if ($path === '') {
+                continue;
+            }
 
-            // Index by raw URI (as stored in workspace.json, percent-encoded)
-            $wsMap[$folder] = ['hash' => $hash, 'uri' => $folder];
-
-            // Also index by basename for fallback matching
-            $decoded  = rawurldecode($folder);
-            $parts    = explode('/', rtrim($decoded, '/'));
-            $baseName = strtolower(end($parts));
-            $wsMap['basename:' . $baseName] = ['hash' => $hash, 'uri' => $folder];
+            $hash = basename(dirname($wjson));
+            $byPath[$path][]           = $hash;
+            $byName[basename($path)][] = $hash;
         }
 
         foreach ($sessionsByProject as $projectPath => $sessions) {
-            // Try to find matching workspace
-            $projectUri = $this->pathToUri($projectPath);
-            $wsInfo = $wsMap[$projectUri]
-                ?? $wsMap['basename:' . strtolower(basename($projectPath))]
-                ?? null;
+            $path   = $this->comparablePath($projectPath);
+            $hashes = $byPath[$path] ?? [];
 
-            if (!$wsInfo) {
-                // No workspace found — session is still in global DB + JSONL,
-                // it will be registered when user opens the project and re-imports
-                // or runs the registration separately.
-                continue;
+            // Same folder name elsewhere: only when there's no doubt which workspace is meant
+            if ($hashes === [] && count($byName[basename($path)] ?? []) === 1) {
+                $hashes = $byName[basename($path)];
             }
 
-            $wdbPath = $wsBase . DIRECTORY_SEPARATOR . $wsInfo['hash'] . DIRECTORY_SEPARATOR . 'state.vscdb';
-            if (!file_exists($wdbPath)) {
-                continue;
+            // Without a workspace the session still has its transcript and global entry; it can be
+            // imported again once the project has been opened in Cursor
+            foreach ($hashes as $hash) {
+                $this->registerInWorkspace($wsBase . DIRECTORY_SEPARATOR . $hash . DIRECTORY_SEPARATOR . 'state.vscdb', $sessions);
             }
-
-            $wdb = new PDO('sqlite:' . $wdbPath);
-            $wdb->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-
-            // Read or create workspace composerData
-            $stmt   = $wdb->prepare("SELECT value FROM ItemTable WHERE key = 'composer.composerData'");
-            $stmt->execute();
-            $wcdRaw = $stmt->fetchColumn();
-
-            if ($wcdRaw) {
-                $wcd = json_decode($wcdRaw, true);
-            } else {
-                $wcd = ['allComposers' => [], 'currentComposerId' => null];
-                $wdb->prepare("INSERT INTO ItemTable (key, value) VALUES ('composer.composerData', ?)")
-                    ->execute([json_encode($wcd)]);
-            }
-
-            $existingIds = array_column($wcd['allComposers'] ?? [], 'composerId');
-
-            foreach ($sessions as $session) {
-                if (in_array($session->id, $existingIds, true)) {
-                    continue;
-                }
-
-                $entry = [
-                    'type'                      => 'head',
-                    'composerId'                => $session->id,
-                    'createdAt'                 => $session->createdAt->getTimestampMs(),
-                    'unifiedMode'               => 'chat',
-                    'forceMode'                 => null,
-                    'hasUnreadMessages'         => false,
-                    'totalLinesAdded'           => 0,
-                    'totalLinesRemoved'         => 0,
-                    'isArchived'                => false,
-                    'isDraft'                   => false,
-                    'isWorktree'                => false,
-                    'worktreeStartedReadOnly'   => false,
-                    'isSpec'                    => false,
-                    'isProject'                 => false,
-                    'isBestOfNSubcomposer'      => false,
-                    'numSubComposers'           => 0,
-                    'referencedPlans'           => [],
-                    'branches'                  => [],
-                    'name'                      => $session->title,
-                    'lastUpdatedAt'             => $session->lastActiveAt->getTimestampMs(),
-                    'contextUsagePercent'       => null,
-                    'hasBlockingPendingActions' => false,
-                    'filesChangedCount'         => 0,
-                    'subtitle'                  => null,
-                ];
-
-                array_unshift($wcd['allComposers'], $entry);
-            }
-
-            $wdb->prepare("UPDATE ItemTable SET value = ? WHERE key = 'composer.composerData'")
-                ->execute([json_encode($wcd, JSON_UNESCAPED_UNICODE)]);
         }
     }
 
-    /**
-     * Convert a local filesystem path to a file:/// URI matching Cursor's format.
-     * e.g. C:\Work\My Project → file:///c%3A/Work/My%20Project
-     */
-    private function pathToUri(string $path): string
+    /** @param SessionDTO[] $sessions */
+    private function registerInWorkspace(string $dbPath, array $sessions): void
     {
-        $path = str_replace('\\', '/', $path);
-
-        // Encode drive letter colon: C: → c%3A
-        if (preg_match('/^([A-Za-z]):/', $path, $m)) {
-            $path = strtolower($m[1]) . '%3A' . substr($path, 2);
+        if (!file_exists($dbPath)) {
+            return;
         }
 
-        // Encode spaces and other special chars in path segments
-        $segments = explode('/', $path);
-        $segments = array_map(fn($s) => rawurlencode($s), $segments);
-        // rawurlencode also encodes %3A back — fix that
-        $encoded = implode('/', $segments);
-        $encoded = str_replace('%253A', '%3A', $encoded);
+        $db = $this->openDb($dbPath);
 
-        return 'file:///' . $encoded;
+        $this->inTransaction($db, function () use ($db, $sessions): void {
+            $raw = $db->query("SELECT value FROM ItemTable WHERE key = 'composer.composerData'")->fetchColumn();
+
+            // Decoded as objects so Cursor's own {} values don't come back as []
+            $state = $raw === false || $raw === null
+                ? (object) ['allComposers' => [], 'currentComposerId' => null]
+                : json_decode((string) $raw);
+
+            // Not a shape we know: leave Cursor's list alone rather than replace it
+            if (!$state instanceof \stdClass || !is_array($state->allComposers ?? [])) {
+                return;
+            }
+
+            $composers = $state->allComposers ?? [];
+            $known     = array_map(fn($c) => $c->composerId ?? null, array_filter($composers, 'is_object'));
+
+            foreach ($sessions as $session) {
+                if (!in_array($session->id, $known, true)) {
+                    array_unshift($composers, $this->makeWorkspaceEntry($session));
+                }
+            }
+
+            $state->allComposers = $composers;
+
+            $db->prepare("DELETE FROM ItemTable WHERE key = 'composer.composerData'")->execute();
+            $db->prepare("INSERT INTO ItemTable (key, value) VALUES ('composer.composerData', ?)")
+                ->execute([Json::encode($state)]);
+        });
+    }
+
+    /** @return array<string, mixed> */
+    private function makeWorkspaceEntry(SessionDTO $session): array
+    {
+        return [
+            'type'                      => 'head',
+            'composerId'                => $session->id,
+            'createdAt'                 => $session->createdAt->getTimestampMs(),
+            'unifiedMode'               => 'chat',
+            'forceMode'                 => null,
+            'hasUnreadMessages'         => false,
+            'totalLinesAdded'           => 0,
+            'totalLinesRemoved'         => 0,
+            'isArchived'                => false,
+            'isDraft'                   => false,
+            'isWorktree'                => false,
+            'worktreeStartedReadOnly'   => false,
+            'isSpec'                    => false,
+            'isProject'                 => false,
+            'isBestOfNSubcomposer'      => false,
+            'numSubComposers'           => 0,
+            'referencedPlans'           => [],
+            'branches'                  => [],
+            'name'                      => $session->title,
+            'lastUpdatedAt'             => $session->lastActiveAt->getTimestampMs(),
+            'contextUsagePercent'       => null,
+            'hasBlockingPendingActions' => false,
+            'filesChangedCount'         => 0,
+            'subtitle'                  => null,
+        ];
+    }
+
+    /** The folder a workspace URI points at (file:///c%3A/Work/app), in comparable form; "" for remote ones. */
+    private function uriToPath(string $uri): string
+    {
+        if (!str_starts_with($uri, 'file://')) {
+            return '';
+        }
+
+        $path = rawurldecode(substr($uri, strlen('file://')));
+
+        // "/c:/Work" → "c:/Work"
+        return $this->comparablePath((string) preg_replace('#^/(?=[A-Za-z]:)#', '', $path));
+    }
+
+    private function comparablePath(string $path): string
+    {
+        $path = rtrim(str_replace('\\', '/', $path), '/');
+
+        // Windows and macOS file systems ignore case
+        return PHP_OS_FAMILY === 'Linux' ? $path : strtolower($path);
     }
 
     protected function getStoragePath(): string
@@ -470,17 +487,14 @@ class CursorWriter extends AbstractWriter implements WriterInterface
     /**
      * Encode a project path the way Cursor does:
      *   C:\Work\Personal\Flutter\Composer2 → c-Work-Personal-Flutter-Composer2
-     * (lowercase drive letter, single dash separators)
+     *   /Users/me/code/app                 → Users-me-code-app
      */
     private function encodeProjectPath(string $path): string
     {
-        // Normalise slashes
-        $path = str_replace('/', '\\', $path);
-        // lowercase drive + replace :\ with -
-        $path = preg_replace_callback('/^([A-Za-z]):\\\\/', fn($m) => strtolower($m[1]) . '-', $path) ?? $path;
-        // replace remaining backslashes and spaces with dashes
-        $path = str_replace(['\\', ' '], '-', $path);
-        return $path;
+        $path = str_replace('\\', '/', $path);
+        $path = (string) preg_replace_callback('#^([A-Za-z]):/#', fn($m) => strtolower($m[1]) . '-', $path);
+
+        return trim(str_replace(['/', ' '], '-', $path), '-');
     }
 
     /**

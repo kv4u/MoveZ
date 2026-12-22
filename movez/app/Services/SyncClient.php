@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace App\Services;
 
 use App\DTOs\SessionDTO;
+use App\Support\Json;
 use GuzzleHttp\Client;
 use GuzzleHttp\ClientInterface;
 use GuzzleHttp\Exception\GuzzleException;
@@ -23,21 +24,82 @@ final class SyncClient
         $this->http = $http ?? new Client(['timeout' => 60, 'http_errors' => false]);
     }
 
+    private const PUSH_ATTEMPTS = 3;
+
     /**
-     * Push sessions to the sync server (encrypted client-side).
+     * Add sessions to the account's copy on the sync server (encrypted client-side).
      *
-     * @param Collection<int, SessionDTO> $sessions
+     * The server holds one encrypted blob it can't read, so merging happens here:
+     * fetch, decrypt, merge, encrypt, upload. The upload names the blob it was
+     * based on, and the server refuses it if another machine pushed meanwhile.
+     *
+     * @param  Collection<int, SessionDTO> $sessions
+     * @return int How many sessions the server holds afterwards
      */
-    public function push(Collection $sessions, string $token): void
+    public function push(Collection $sessions, string $token, ?string $sourceTool = null, bool $replace = false): int
     {
-        $payload   = json_encode($sessions->map(fn(SessionDTO $s) => $s->toArray())->values()->all());
-        $encrypted = $this->encryptor->encrypt((string) $payload);
+        for ($attempt = 1; $attempt <= self::PUSH_ATTEMPTS; $attempt++) {
+            $body = ['source_tool' => $sourceTool];
 
-        $response = $this->request('POST', '/api/sync/push', $token, [
-            'json' => ['sessions' => $encrypted, 'count' => $sessions->count()],
-        ]);
+            if ($replace) {
+                $merged = $sessions;
+            } else {
+                $blob              = $this->fetchBlob($token);
+                $merged            = $blob === null ? $sessions : $this->merge($this->decryptStored($blob), $sessions);
+                $body['base_hash'] = hash('sha256', $blob ?? '');
+            }
 
-        $this->assertSuccess($response);
+            $body['sessions'] = $this->encryptor->encrypt(
+                Json::encode($merged->map(fn(SessionDTO $s) => $s->toArray())->values()->all())
+            );
+            $body['count']    = $merged->count();
+
+            $response = $this->request('POST', '/api/sync/push', $token, ['json' => $body]);
+            if ($response->getStatusCode() === 409 && $attempt < self::PUSH_ATTEMPTS) {
+                continue;
+            }
+
+            $this->assertSuccess($response);
+
+            return $merged->count();
+        }
+
+        throw new RuntimeException('Sync push failed');   // unreachable: the last attempt returns or throws
+    }
+
+    /** @return Collection<int, SessionDTO> */
+    private function decryptStored(string $blob): Collection
+    {
+        try {
+            return $this->decode($blob);
+        } catch (RuntimeException $e) {
+            throw new RuntimeException(
+                'The sessions already on the server can\'t be read with this machine\'s key, so nothing was pushed. '
+                . 'Import the key they were encrypted with (movez key:import), or use --replace to discard them.',
+                0,
+                $e,
+            );
+        }
+    }
+
+    /**
+     * One copy of each session, the one with more turns. On a tie the one being pushed wins.
+     *
+     * @param  Collection<int, SessionDTO> $stored
+     * @param  Collection<int, SessionDTO> $pushed
+     * @return Collection<int, SessionDTO>
+     */
+    private function merge(Collection $stored, Collection $pushed): Collection
+    {
+        $byId = [];
+        foreach ($stored->concat($pushed) as $session) {
+            $known = $byId[$session->id] ?? null;
+            if ($known === null || $session->turnCount() >= $known->turnCount()) {
+                $byId[$session->id] = $session;
+            }
+        }
+
+        return collect(array_values($byId));
     }
 
     /**
@@ -47,6 +109,13 @@ final class SyncClient
      * @return Collection<int, SessionDTO>
      */
     public function pull(string $token): Collection
+    {
+        $blob = $this->fetchBlob($token);
+
+        return $blob === null ? collect() : $this->decode($blob);
+    }
+
+    private function fetchBlob(string $token): ?string
     {
         $response = $this->request('GET', '/api/sync/pull', $token);
         $this->assertSuccess($response);
@@ -58,13 +127,19 @@ final class SyncClient
 
         $blob = $body['sessions'] ?? null;
         if ($blob === null || $blob === '') {
-            return collect();
+            return null;
         }
 
         if (!is_string($blob)) {
             throw new RuntimeException('Sync server returned an invalid payload');
         }
 
+        return $blob;
+    }
+
+    /** @return Collection<int, SessionDTO> */
+    private function decode(string $blob): Collection
+    {
         $decoded = json_decode($this->encryptor->decrypt($blob), true);
         if (!is_array($decoded)) {
             throw new RuntimeException('Decrypted sync payload is not valid JSON');
@@ -94,6 +169,8 @@ final class SyncClient
 
         match (true) {
             $status === 401              => throw new RuntimeException('Unauthorized — check your API token'),
+            $status === 409              => throw new RuntimeException('Another machine keeps pushing at the same time. Try again in a moment'),
+            $status === 413              => throw new RuntimeException('Sync server says the upload is too large (HTTP 413). Raise its upload limit, or push one --project at a time'),
             $status === 422              => throw new RuntimeException('Sync server rejected the payload (HTTP 422)'),
             $status < 200 || $status >= 300 => throw new RuntimeException("Sync server error: HTTP {$status}"),
             default                      => null,

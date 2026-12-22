@@ -40,6 +40,26 @@ final class PlatformPaths
     /**
      * Return the current OS family: 'Darwin', 'Linux', or 'Windows'.
      */
+    /** Expand a leading "~". Shells leave it alone inside quotes, so --to-path="~/work" arrives as typed. */
+    public static function expandHome(string $path): string
+    {
+        if (preg_match('#^~(?=[/\\\\]|$)#', $path) !== 1) {
+            return $path;
+        }
+
+        $home = getenv('HOME') ?: getenv('USERPROFILE');
+
+        return is_string($home) && $home !== '' ? rtrim($home, '/\\') . substr($path, 1) : $path;
+    }
+
+    /** Whether a path is absolute on this operating system (a Windows path isn't, on a Mac). */
+    public static function isAbsolute(string $path): bool
+    {
+        return PHP_OS_FAMILY === 'Windows'
+            ? preg_match('#^([A-Za-z]:[/\\\\]|\\\\\\\\)#', $path) === 1
+            : str_starts_with($path, '/');
+    }
+
     public static function osfamily(): string
     {
         return PHP_OS_FAMILY;

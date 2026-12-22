@@ -32,6 +32,11 @@ function recordingWriter(): WriterInterface
             return $sessions;
         }
 
+        public function targetId(string $id): string
+        {
+            return $id;
+        }
+
         public function toolName(): string
         {
             return 'test';

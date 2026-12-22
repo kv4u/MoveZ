@@ -49,8 +49,16 @@ export interface Project {
 
 export interface DashboardStats {
   total_sessions: number;
-  total_projects: number;
+  stored_bytes: number;
   last_sync: string | null;
+}
+
+export interface SyncActivity {
+  id: number;
+  event_type: 'push' | 'pull';
+  session_count: number;
+  source_tool: string | null;
+  created_at: string;
 }
 
 export type SyncStatus = 'synced' | 'pending' | 'error';

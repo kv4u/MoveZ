@@ -15,7 +15,7 @@ test.describe('Dashboard', () => {
     await page.goto('/');
 
     await expect(page.getByText('Total Sessions', { exact: true })).toBeVisible();
-    await expect(page.getByText('Total Projects', { exact: true })).toBeVisible();
+    await expect(page.getByText('Encrypted Size', { exact: true })).toBeVisible();
     await expect(page.getByText('Sync Status', { exact: true })).toBeVisible();
   });
 

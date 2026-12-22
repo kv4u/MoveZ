@@ -38,8 +38,8 @@
             <p class="mt-1 text-6xl font-light tracking-tighter text-white">{{ stats.total_sessions }}</p>
           </div>
           <div>
-            <p class="text-sm text-white/70">Total Projects</p>
-            <p class="mt-1 text-6xl font-light tracking-tighter text-white">{{ stats.total_projects }}</p>
+            <p class="text-sm text-white/70">Encrypted Size</p>
+            <p class="mt-1 text-6xl font-light tracking-tighter text-white">{{ storedSize }}</p>
           </div>
           <div class="flex flex-col gap-3 sm:items-end">
             <p class="text-sm text-white/70">Sync Status</p>
@@ -82,6 +82,24 @@
           <span class="text-gray-500 transition-transform group-hover:translate-x-0.5" aria-hidden="true">→</span>
         </Link>
       </div>
+      <section class="mt-10">
+        <h3 class="mb-3 text-base font-semibold text-gray-100">Recent activity</h3>
+        <ul v-if="activity.length" class="rounded-3xl border border-line bg-surface p-2">
+          <li v-for="event in activity" :key="event.id" class="flex items-center gap-4 rounded-2xl px-4 py-3 text-sm">
+            <span class="w-10 font-semibold" :class="event.event_type === 'push' ? 'text-accent' : 'text-gray-300'">
+              {{ event.event_type === 'push' ? 'Push' : 'Pull' }}
+            </span>
+            <span class="flex-1 text-gray-300">
+              {{ event.session_count }} {{ event.session_count === 1 ? 'session' : 'sessions' }}
+              <span v-if="event.source_tool" class="text-gray-400">from {{ event.source_tool }}</span>
+            </span>
+            <time :datetime="event.created_at" class="text-xs tabular-nums text-gray-400">{{ new Date(event.created_at).toLocaleString() }}</time>
+          </li>
+        </ul>
+        <p v-else class="rounded-3xl border border-line bg-surface px-6 py-5 text-sm text-gray-400">
+          Nothing synced yet. Run <code class="font-mono text-gray-200">movez sync:push</code> on a machine that has your sessions.
+        </p>
+      </section>
     </main>
   </div>
 </template>
@@ -90,9 +108,15 @@
 import { computed } from 'vue';
 import { Link, usePage } from '@inertiajs/vue3';
 import SyncStatus from '@/Components/SyncStatus.vue';
-import type { DashboardStats, SharedProps } from '@/types';
+import type { DashboardStats, SharedProps, SyncActivity } from '@/types';
 
-defineProps<{ stats: DashboardStats }>();
+const props = defineProps<{ stats: DashboardStats; activity: SyncActivity[] }>();
+
+const storedSize = computed(() => {
+  const bytes = props.stats.stored_bytes;
+  if (bytes === 0) return '0';
+  return bytes < 1e6 ? `${Math.max(1, Math.round(bytes / 1e3))} KB` : `${(bytes / 1e6).toFixed(1)} MB`;
+});
 
 const user = computed(() => usePage<SharedProps>().props.auth.user);
 </script>

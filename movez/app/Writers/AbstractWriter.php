@@ -17,4 +17,10 @@ abstract class AbstractWriter
     {
         return (new PathMapper())->remap($from, $to, $sessions);
     }
+
+    /** The id a session gets in this tool. Most tools keep the original. */
+    public function targetId(string $id): string
+    {
+        return $id;
+    }
 }
