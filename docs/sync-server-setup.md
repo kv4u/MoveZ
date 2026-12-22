@@ -151,7 +151,7 @@ Response:
 { "status": "ok", "count": 12 }
 ```
 
-Each push replaces the user's previous payload.
+The CLI reads the stored payload, merges its sessions into it locally and pushes the result with `"base_hash"`, the SHA-256 of the payload it read (of an empty string when there was none). If another machine pushed in between, the server answers `409` and the CLI merges again. A push without `base_hash` replaces the payload.
 
 ### Pull
 
