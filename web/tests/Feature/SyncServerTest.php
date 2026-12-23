@@ -104,3 +104,14 @@ it('sync push is refused when the stored blob changed since the client read it',
 
     $push('merged', 'from-a')->assertStatus(200);
 });
+
+it('the read a push starts with is not recorded as a pull', function (): void {
+    syncUser('merging');
+    $this->withToken('merging')->postJson('/api/sync/push', ['sessions' => 'blob', 'count' => 1]);
+
+    $this->withToken('merging')->getJson('/api/sync/pull?for=merge')->assertJson(['sessions' => 'blob']);
+    $this->assertDatabaseMissing('sync_events', ['event_type' => 'pull']);
+
+    $this->withToken('merging')->getJson('/api/sync/pull');
+    $this->assertDatabaseHas('sync_events', ['event_type' => 'pull']);
+});

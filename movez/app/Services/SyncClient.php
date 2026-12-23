@@ -44,7 +44,7 @@ final class SyncClient
             if ($replace) {
                 $merged = $sessions;
             } else {
-                $blob              = $this->fetchBlob($token);
+                $blob              = $this->fetchBlob($token, forMerge: true);
                 $merged            = $blob === null ? $sessions : $this->merge($this->decryptStored($blob), $sessions);
                 $body['base_hash'] = hash('sha256', $blob ?? '');
             }
@@ -115,9 +115,10 @@ final class SyncClient
         return $blob === null ? collect() : $this->decode($blob);
     }
 
-    private function fetchBlob(string $token): ?string
+    /** @param bool $forMerge Read as part of a push, so the server doesn't list it as a pull */
+    private function fetchBlob(string $token, bool $forMerge = false): ?string
     {
-        $response = $this->request('GET', '/api/sync/pull', $token);
+        $response = $this->request('GET', '/api/sync/pull' . ($forMerge ? '?for=merge' : ''), $token);
         $this->assertSuccess($response);
 
         $body = json_decode((string) $response->getBody(), true);
