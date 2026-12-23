@@ -65,6 +65,8 @@ class SyncController extends Controller
 
     /**
      * GET /api/sync/pull — returns { sessions: <encrypted blob>|null, count: int }
+     *
+     * ?for=merge marks the read a push starts with, which isn't a pull of its own.
      */
     public function pull(Request $request): JsonResponse
     {
@@ -75,11 +77,13 @@ class SyncController extends Controller
             return response()->json(['sessions' => null, 'count' => 0]);
         }
 
-        SyncEvent::create([
-            'user_id'       => $user->id,
-            'event_type'    => 'pull',
-            'session_count' => $blob->session_count,
-        ]);
+        if ($request->query('for') !== 'merge') {
+            SyncEvent::create([
+                'user_id'       => $user->id,
+                'event_type'    => 'pull',
+                'session_count' => $blob->session_count,
+            ]);
+        }
 
         return response()->json(['sessions' => $blob->payload, 'count' => $blob->session_count]);
     }

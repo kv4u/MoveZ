@@ -106,7 +106,8 @@ it('push adds to what the server holds, keeping the longer copy of each session'
         expect($total)->toBe(4)
             ->and($turns)->toBe(['other-tool' => 3, 'continued-elsewhere' => 5, 'continued-here' => 4, 'new' => 1])
             ->and($body['base_hash'])->toBe(hash('sha256', $blob))
-            ->and($body['source_tool'])->toBe('cursor');
+            ->and($body['source_tool'])->toBe('cursor')
+            ->and($history[0]['request']->getUri()->getQuery())->toBe('for=merge');
     });
 });
 
