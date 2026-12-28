@@ -16,7 +16,7 @@
     "electron-store": "^8.2.0",
     "pinia": "^4.1.0",
     "vue": "^3.5.13",
-    "vue-router": "^5.5.1"
+    "vue-router": "^5.7.7"
   },
   "devDependencies": {
     "@electron-toolkit/preload": "^3.0.1",
@@ -30,7 +30,7 @@
     "electron-vite": "^6.0.0",
     "tailwindcss": "^4.3.5",
     "typescript": "^5.7.2",
-    "vite": "^8.3.8",
+    "vite": "^8.4.6",
     "vue-tsc": "^3.3.14"
   },
   "build": {
